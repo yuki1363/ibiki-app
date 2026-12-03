@@ -54,35 +54,31 @@ export function drawNight(canvas, session, { clips = [], highlight = null } = {}
   // いびきレベル（10秒単位）
   const tl = session.timeline || [];
   const lv = new Array(tl.length).fill(0);
-  const isNoise = new Array(tl.length).fill(false);
   for (const e of session.events || []) {
     const a = Math.floor(e.start / TIMELINE_MS), b = Math.floor(e.end / TIMELINE_MS);
     for (let i = a; i <= b && i < tl.length; i++) {
       if (i < 0) continue;
       if (e.type === 'snore') lv[i] = Math.max(lv[i], e.level);
-      if (e.type === 'noise') isNoise[i] = true;
     }
   }
   const bw = Math.max(1, (w - pad.l - pad.r) / Math.max(tl.length, 1));
   for (let i = 0; i < tl.length; i++) {
+    // いびきのあった時間だけ表示
     const rel = tl[i] || 0;
-    if (rel <= 0.5) continue;
-    g.fillStyle = lv[i] ? COLORS[lv[i]] : isNoise[i] ? COLORS.noise : COLORS.quiet;
+    if (!lv[i] || rel <= 0.5) continue;
+    g.fillStyle = COLORS[lv[i]];
     const top = y(rel);
     g.fillRect(x(i * TIMELINE_MS), top, Math.max(1, bw - (bw > 3 ? 1 : 0)), pad.t + plotH - top);
   }
 
-  // 呼吸の途切れ
-  for (const e of session.events || []) {
-    if (e.type !== 'pause') continue;
-    g.fillStyle = 'rgba(76,201,240,0.18)';
-    g.fillRect(x(e.start), pad.t, Math.max(2, x(e.end) - x(e.start)), plotH);
-  }
+  // 基準線
+  g.strokeStyle = 'rgba(255,255,255,0.15)';
+  g.beginPath(); g.moveTo(pad.l, pad.t + plotH + 0.5); g.lineTo(w - pad.r, pad.t + plotH + 0.5); g.stroke();
 
   // 録音のある位置
   for (const c of clips) {
     const px = x(c.start);
-    g.fillStyle = c.id === highlight ? '#ffffff' : c.type === 'snore' ? COLORS[c.level] : c.type === 'pause' ? COLORS.pause : COLORS.noise;
+    g.fillStyle = c.id === highlight ? '#ffffff' : COLORS[c.level];
     g.beginPath(); g.arc(px, pad.t - 6, c.id === highlight ? 4 : 2.5, 0, Math.PI * 2); g.fill();
   }
 

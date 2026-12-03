@@ -1,5 +1,5 @@
 // オフライン対応（アプリ本体をキャッシュ）
-const CACHE = 'ibiki-v3';
+const CACHE = 'ibiki-v4';
 const ASSETS = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './js/app.js', './js/detector.js', './js/analysis.js', './js/audio.js', './js/charts.js',

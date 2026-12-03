@@ -1,4 +1,4 @@
-import { SnoreDetector, LEVEL_LABELS, TYPE_LABELS } from './detector.js';
+import { SnoreDetector, LEVEL_LABELS } from './detector.js';
 import { computeStats, tagEffects, fmtDuration, fmtClock, fmtDate, scoreCategory, TIMELINE_MS } from './analysis.js';
 import { AudioEngine } from './audio.js';
 import { ClipRing } from './ringbuffer.js';
@@ -78,9 +78,7 @@ class Recording {
     this.queue = [];
     this.clipIndex = [];
     this.lastSnoreClip = -Infinity;
-    this.noiseClips = 0;
-    this.pauseClips = 0;
-    this.counts = { snore: 0, noise: 0, pause: 0 };
+    this.counts = { snore: 0 };
     this.lastFrame = null;
   }
 
@@ -127,6 +125,8 @@ class Recording {
   }
 
   onEvent(e) {
+    // いびきだけを記録する（物音・会話・呼吸の途切れは記録しない）
+    if (e.type !== 'snore') return;
     const off = this.offset;
     const ev = {
       type: e.type,
@@ -141,20 +141,11 @@ class Recording {
     this.counts[e.type]++;
 
     if (!settings.recordClips) return;
-    let pre = 1000, post = 1000, want = false;
-    if (e.type === 'snore') {
-      want = ev.start - this.lastSnoreClip >= 45000 || (e.level === 3 && ev.start - this.lastSnoreClip >= 10000);
-      pre = 1500;
-      if (want) this.lastSnoreClip = ev.start;
-    } else if (e.type === 'noise') {
-      want = this.noiseClips < 30 && e.duration >= 400;
-      if (want) this.noiseClips++;
-    } else if (e.type === 'pause') {
-      want = this.pauseClips < 10;
-      pre = 4000; post = 3000;
-      if (want) this.pauseClips++;
+    const want = ev.start - this.lastSnoreClip >= 45000 || (e.level === 3 && ev.start - this.lastSnoreClip >= 10000);
+    if (want) {
+      this.lastSnoreClip = ev.start;
+      this.queue.push({ a: e.start - 1500, b: e.end + 1000, ev });
     }
-    if (want) this.queue.push({ a: e.start - pre, b: e.end + post, ev });
   }
 
   processQueue(force) {
@@ -476,7 +467,7 @@ async function renderSession(id, isNew) {
   const s = await db.getSession(id);
   if (!s) { view().innerHTML = '<p class="card">記録が見つかりません</p>'; return; }
   if (!s.stats) s.stats = computeStats(s);
-  let clips = await db.clipsOf(id);
+  let clips = (await db.clipsOf(id)).filter((c) => c.type === 'snore');
   const st = s.stats;
   const cat = st.category;
   const lostMin = Math.round((s.interruptions || []).reduce((a, x) => a + x.lostMs, 0) / 60000);
@@ -501,22 +492,19 @@ async function renderSession(id, isNew) {
       <canvas id="night" class="chart"></canvas>
       <div class="legend-inline">
         <span><i style="background:${COLORS[1]}"></i>軽い</span><span><i style="background:${COLORS[2]}"></i>大きい</span>
-        <span><i style="background:${COLORS[3]}"></i>非常に大きい</span><span><i style="background:${COLORS.noise}"></i>その他の音</span>
-        <span><i style="background:${COLORS.pause}"></i>呼吸の途切れ?</span>
+        <span><i style="background:${COLORS[3]}"></i>非常に大きい</span>
       </div>
     </section>
-    <section class="card stats-grid">
+    <section class="card stats-grid three">
       <div><b>${st.snoreCount}</b><small>いびき検出</small></div>
-      <div><b>${st.noiseCount}</b><small>その他の音</small></div>
-      <div><b>${st.pauseCount}</b><small>呼吸の途切れ?</small></div>
+      <div><b>${Math.round(st.longestSnoreMin)}<small>分</small></b><small>最長連続</small></div>
       <div><b>${Math.round(st.peakRel)}<small>dB</small></b><small>最大の大きさ※</small></div>
     </section>
-    ${st.pauseCount > 0 ? `<p class="note">「呼吸の途切れ?」は、続いていたいびきが10秒以上止まり再開した回数です。睡眠時無呼吸の診断はできません。日中の強い眠気や、家族から呼吸が止まっていると指摘される場合は医療機関へご相談ください。</p>` : ''}
     ${lostMin > 0 ? `<p class="note warn">約${lostMin}分間、端末のスリープ等で測定できていない時間がありました。</p>` : ''}
     <section class="card">
       <div class="title-row"><h3>録音 <small class="muted" id="clip-count"></small></h3></div>
       <div class="seg" id="clip-filter">
-        <button data-f="all" class="on">すべて</button><button data-f="snore">いびき</button><button data-f="noise">その他</button><button data-f="pause">途切れ</button><button data-f="fav">★</button>
+        <button data-f="all" class="on">すべて</button><button data-f="fav">★</button>
       </div>
       <ul class="clips" id="clips"></ul>
     </section>
@@ -573,11 +561,11 @@ async function renderSession(id, isNew) {
     $('#clips').innerHTML = list.length
       ? list
           .map((c) => {
-            const color = c.type === 'snore' ? COLORS[c.level] : c.type === 'pause' ? COLORS.pause : COLORS.noise;
-            const label = c.type === 'snore' ? `いびき（${LEVEL_LABELS[c.level]}）` : TYPE_LABELS[c.type];
+            const color = COLORS[c.level];
+            const label = `いびき（${LEVEL_LABELS[c.level]}）`;
             return `<li data-clip="${c.id}" class="${c.id === highlight ? 'hl' : ''}">
               <button class="play" data-act="play" aria-label="再生">▶</button>
-              <div class="clip-info"><b style="color:${color}">${label}</b><small>${fmtClock(s.measureStart + c.start)} ・ ${(c.duration / 1000).toFixed(0)}秒${c.type === 'pause' ? '' : ` ・ +${Math.round(c.rel)}dB`}</small></div>
+              <div class="clip-info"><b style="color:${color}">${label}</b><small>${fmtClock(s.measureStart + c.start)} ・ ${(c.duration / 1000).toFixed(0)}秒 ・ +${Math.round(c.rel)}dB</small></div>
               <button data-act="fav" class="icon ${c.fav ? 'on' : ''}" aria-label="お気に入り">${c.fav ? '★' : '☆'}</button>
               <a data-act="dl" class="icon" aria-label="共有・保存" download="ibiki-${fmtDate(s.start).replace(/[^0-9]/g, '')}-${fmtClock(s.measureStart + c.start).replace(':', '')}.wav">⤓</a>
               <button data-act="del" class="icon" aria-label="削除">🗑</button>
@@ -712,7 +700,7 @@ async function renderSettings() {
     </section>
     <section class="card">
       <h3>録音</h3>
-      <label class="switch-row"><span>いびき・物音を録音する</span><input type="checkbox" id="rec-clips" ${settings.recordClips ? 'checked' : ''}></label>
+      <label class="switch-row"><span>いびきを録音する</span><input type="checkbox" id="rec-clips" ${settings.recordClips ? 'checked' : ''}></label>
       <label class="row-label">1晩に保存するいびき録音の上限
         <select id="max-clips">${[30, 60, 100, 200].map((n) => `<option ${settings.maxClips === n ? 'selected' : ''}>${n}</option>`).join('')}</select>
       </label>
@@ -819,7 +807,8 @@ async function toggleMicTest() {
       else if (!micTest.last) st.textContent = `周囲の音 ${f.floor.toFixed(0)}dBFS ・ 音を待っています`;
     },
     onEvent: (e) => {
-      const label = e.type === 'snore' ? `いびき（${LEVEL_LABELS[e.level]}）` : TYPE_LABELS[e.type];
+      if (e.type === 'pause') return;
+      const label = e.type === 'snore' ? `いびき（${LEVEL_LABELS[e.level]}）` : 'いびき以外の音（記録しません）';
       micTest.last = label;
       const st = $('#mt-status');
       if (st) st.textContent = `検出: ${label}  +${Math.round(e.rel || 0)}dB / ${(e.duration / 1000).toFixed(1)}秒`;
