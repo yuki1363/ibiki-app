@@ -1,0 +1,15 @@
+import { makeSignal } from './synth.mjs';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+const items = [];
+for (let t = 3; t < 30; t += 4) items.push({ kind: 'snore', at: t, dur: 1.3, amp: 0.15 });
+items.push({ kind: 'talk', at: 32, dur: 2.0, amp: 0.1 });
+for (let t = 37; t < 58; t += 4) items.push({ kind: 'snore', at: t, dur: 1.3, amp: 0.35 });
+const sr = 48000, sig = makeSignal({ sr, seconds: 60, items, background: 0.003 });
+const buf = Buffer.alloc(44 + sig.length * 2);
+buf.write('RIFF', 0); buf.writeUInt32LE(36 + sig.length * 2, 4); buf.write('WAVE', 8); buf.write('fmt ', 12);
+buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22); buf.writeUInt32LE(sr, 24); buf.writeUInt32LE(sr * 2, 28);
+buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(sig.length * 2, 40);
+for (let i = 0; i < sig.length; i++) buf.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sig[i] * 32767))), 44 + i * 2);
+mkdirSync(dirname(process.argv[2]), { recursive: true });
+writeFileSync(process.argv[2], buf);

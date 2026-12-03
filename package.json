@@ -1,0 +1,10 @@
+{
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:e2e": "node tests/e2e-smoke.cjs",
+    "make-wav": "node tests/make-wav.mjs tests/out/snore.wav",
+    "test:mic": "npm run make-wav && node tests/e2e-mic.cjs tests/out/snore.wav"
+  }
+}
